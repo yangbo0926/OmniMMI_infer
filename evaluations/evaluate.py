@@ -16,7 +16,7 @@ from os import getenv
 from dotenv import load_dotenv
 load_dotenv()
 API_BASE = "https://yunwu.ai/v1"
-API_KEY = "sk-heY2kKgKiTZXHzm87FhRsbwTfyge6eoPjlFQnM5cmX4uH1YI"
+API_KEY = ""
 
 REGIONS = {
         "gpt-35-turbo-0125": ["canadaeast", "northcentralus", "southcentralus"], # 0.5 1.5

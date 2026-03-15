@@ -14,8 +14,8 @@ import torchvision
 import torch.multiprocessing as mp
 import transformers
 logger = transformers.logging.get_logger('liveinfer')
-
-
+from QWen3VL_online import EvalQWen3VL_online
+import math
 
 def setup_seed(seed=428):
     os.environ["PYTHONHASHSEED"]=str(seed)
@@ -76,7 +76,9 @@ def online_inference(
     preds_file = os.path.join(output_dir, f"{benchmark_name}_{model_name}_{chunk_id}.json")
     pred_file = open(preds_file, "w")
 
-    
+    skipped_samples = []
+    debug_file = os.path.join(output_dir, f"{benchmark_name}_{model_name}_{chunk_id}_debug_skipped.json")
+
     for sample in tqdm(questions):
 
         # action prediction
@@ -85,39 +87,39 @@ def online_inference(
             video_path = os.path.join(video_dir, "videos", vid)
             
             src_video_path = video_path
-            name, ext = os.path.splitext(src_video_path)
-            ffmpeg_video_path = os.path.join('cache', name + f'_{model.frame_fps}fps_{model.frame_resolution}' + ext)
-            save_history_path = src_video_path.replace('.mp4', '.json')
-            if not os.path.exists(ffmpeg_video_path):
-                os.makedirs(os.path.dirname(ffmpeg_video_path), exist_ok=True)
-                ffmpeg_once(src_video_path, ffmpeg_video_path, fps=model.frame_fps, resolution=model.frame_resolution)
-                logger.warning(f'{src_video_path} -> {ffmpeg_video_path}, {model.frame_fps} FPS, {model.frame_resolution} Resolution')
-            model.load_video(ffmpeg_video_path)
-            # model.load_video(src_video_path)
             question = sample["question"]
             vocab = sample["vocab"]
             question = f"{question}, Please select the next step from the provided vocabulary list: {vocab}."
             
-            
-            # liveinfer.input_query_stream('Please narrate the video in real time.', video_time=0.0)
-            output = ""
-            history = {'video_path': src_video_path, 'frame_fps': model.frame_fps, 'conversation': []}
-            duration =  model.video_duration
-            for i in range(int(duration * model.frame_fps)):
-                if i == max(0, int(duration * model.frame_fps) - 5):
-                    model.input_query_stream(question)
-                model.input_video_stream(i / model.frame_fps)
-                query, response, _ = model()
-                if query:
-                    history['conversation'].append({'role': 'user', 'content': query, 'time': model.video_time})
-                if response:
-                    history['conversation'].append({'role': 'assistant', 'content': response, 'time': model.video_time})
-                    output = response
-                    break
+            if isinstance(model, EvalQWen3VL_online):
+                model.load_video(src_video_path)
+                output = model.inference(src_video_path, question, question_time=max(0, int(model.video_duration * model.frame_fps) - 5))
+            else:
+                name, ext = os.path.splitext(src_video_path)
+                ffmpeg_video_path = os.path.join('cache', name + f'_{model.frame_fps}fps_{model.frame_resolution}' + ext)
+                if not os.path.exists(ffmpeg_video_path):
+                    os.makedirs(os.path.dirname(ffmpeg_video_path), exist_ok=True)
+                    ffmpeg_once(src_video_path, ffmpeg_video_path, fps=model.frame_fps, resolution=None)
+                    logger.warning(f'{src_video_path} -> {ffmpeg_video_path}, {model.frame_fps} FPS, {model.frame_resolution} Resolution')
+                model.load_video(ffmpeg_video_path)
+                output = ""
+                history = {'video_path': src_video_path, 'frame_fps': model.frame_fps, 'conversation': []}
+                duration = model.video_duration
+                for i in range(int(duration * model.frame_fps)):
+                    if i == max(0, int(duration * model.frame_fps) - 5):
+                        model.input_query_stream(question)
+                    model.input_video_stream(i / model.frame_fps)
+                    query, response, _ = model()
+                    if query:
+                        history['conversation'].append({'role': 'user', 'content': query, 'time': model.video_time})
+                    if response:
+                        history['conversation'].append({'role': 'assistant', 'content': response, 'time': model.video_time})
+                        output = response
+                        break
+                model.reset()
 
             sample["pred"] = output
             pred_file.write(json.dumps(sample)+"\n")
-            model.reset()
             # model.frame_fps = 2
             
         # speaker identification
@@ -126,36 +128,65 @@ def online_inference(
             timestamp = sample["timestamp"]
             video_path = os.path.join(video_dir, "videos", vid)
             src_video_path = video_path
-            name, ext = os.path.splitext(src_video_path)
-            ffmpeg_video_path = os.path.join('cache', name + f'_{model.frame_fps}fps_{model.frame_resolution}' + ext)
-            save_history_path = src_video_path.replace('.mp4', '.json')
-            if not os.path.exists(ffmpeg_video_path):
-                os.makedirs(os.path.dirname(ffmpeg_video_path), exist_ok=True)
-                ffmpeg_once(src_video_path, ffmpeg_video_path, fps=model.frame_fps, resolution=model.frame_resolution)
-                logger.warning(f'{src_video_path} -> {ffmpeg_video_path}, {model.frame_fps} FPS, {model.frame_resolution} Resolution')
-            model.load_video(ffmpeg_video_path)
-            # model.load_video(src_video_path)
             question = sample["question"]
-            
-            # liveinfer.input_query_stream('Please narrate the video in real time.', video_time=0.0)
-            output = ""
-            history = {'video_path': src_video_path, 'frame_fps': model.frame_fps, 'conversation': []}
-            duration =  model.video_duration
-            num_frames = int(duration * model.frame_fps)
-            for i in range(num_frames):
-                if i == int(timestamp * model.frame_fps):
-                    model.input_query_stream(question)
-                model.input_video_stream(i / model.frame_fps)
-                query, response, _ = model()
-                if query:
-                    history['conversation'].append({'role': 'user', 'content': query, 'time': model.video_time})
-                if response:
-                    history['conversation'].append({'role': 'assistant', 'content': response, 'time': model.video_time})
-                    output = response
-                    break
+
+            if isinstance(model, EvalQWen3VL_online):
+                model.load_video(src_video_path)
+                question_time = int(timestamp * model.frame_fps)
+                if question_time > model.video_duration:
+                    print(f"[SKIP] si: video={vid}, question_time={question_time} > video_duration={model.video_duration}")
+                    skipped_samples.append({
+                        "benchmark": "si", "video": vid,
+                        "question_time": question_time,
+                        "video_duration": model.video_duration,
+                        "reason": "question_time exceeds video duration",
+                        "sample": sample,
+                    })
+                    sample["pred"] = ""
+                    pred_file.write(json.dumps(sample) + "\n")
+                    continue
+                try:
+                    output = model.inference(src_video_path, question, question_time=question_time)
+                except Exception as e:
+                    print(f"[SKIP] si: video={vid}, question_time={question_time}, error={e}")
+                    skipped_samples.append({
+                        "benchmark": "si", "video": vid,
+                        "question_time": question_time,
+                        "video_duration": model.video_duration,
+                        "reason": f"inference error: {e}",
+                        "sample": sample,
+                    })
+                    sample["pred"] = ""
+                    pred_file.write(json.dumps(sample) + "\n")
+                    continue
+            else: 
+                name, ext = os.path.splitext(src_video_path)
+                ffmpeg_video_path = os.path.join('cache', name + f'_{model.frame_fps}fps_{model.frame_resolution}' + ext)
+                save_history_path = src_video_path.replace('.mp4', '.json')
+                if not os.path.exists(ffmpeg_video_path):
+                    os.makedirs(os.path.dirname(ffmpeg_video_path), exist_ok=True)
+                    ffmpeg_once(src_video_path, ffmpeg_video_path, fps=model.frame_fps, resolution=model.frame_resolution)
+                    logger.warning(f'{src_video_path} -> {ffmpeg_video_path}, {model.frame_fps} FPS, {model.frame_resolution} Resolution')
+                model.load_video(ffmpeg_video_path)
+                
+                output = ""
+                history = {'video_path': src_video_path, 'frame_fps': model.frame_fps, 'conversation': []}
+                duration =  model.video_duration
+                num_frames = int(duration * model.frame_fps)
+                for i in range(num_frames):
+                    if i == int(timestamp * model.frame_fps):
+                        model.input_query_stream(question)
+                    model.input_video_stream(i / model.frame_fps)
+                    query, response, _ = model()
+                    if query:
+                        history['conversation'].append({'role': 'user', 'content': query, 'time': model.video_time})
+                    if response:
+                        history['conversation'].append({'role': 'assistant', 'content': response, 'time': model.video_time})
+                        output = response
+                        break
+                model.reset()
             sample["pred"] = output
             pred_file.write(json.dumps(sample)+"\n")
-            model.reset()
             # model.frame_fps = 2
             
         # multiturn dependency
@@ -164,48 +195,85 @@ def online_inference(
             vid = sample["video"]
             video_path = os.path.join(video_dir, "videos", vid)
             src_video_path = video_path
-            name, ext = os.path.splitext(src_video_path)
-            ffmpeg_video_path = os.path.join('cache', name + f'_{model.frame_fps}fps_{model.frame_resolution}' + ext)
-            save_history_path = src_video_path.replace('.mp4', '.json')
-            if not os.path.exists(ffmpeg_video_path):
-                os.makedirs(os.path.dirname(ffmpeg_video_path), exist_ok=True)
-                ffmpeg_once(src_video_path, ffmpeg_video_path, fps=model.frame_fps, resolution=model.frame_resolution)
-                logger.warning(f'{src_video_path} -> {ffmpeg_video_path}, {model.frame_fps} FPS, {model.frame_resolution} Resolution')
-            model.load_video(ffmpeg_video_path)
-            # model.load_video(src_video_path)
+
+            if isinstance(model, EvalQWen3VL_online):
+                model.load_video(src_video_path)
+                md_skipped_any = False
+                for idx in range(len(sample["qa"])):
+                    s, e = map(float, sample["qa"][idx]["timestamp"].split("--"))
+                    question_time = math.ceil((s+e)/2 * model.frame_fps)
+                    if question_time > model.video_duration:
+                        print(f"[SKIP] md: video={vid}, qa_idx={idx}, question_time={question_time} > video_duration={model.video_duration}")
+                        if not md_skipped_any:
+                            skipped_samples.append({
+                                "benchmark": "md", "video": vid,
+                                "video_duration": model.video_duration,
+                                "reason": "question_time exceeds video duration",
+                                "sample": sample,
+                            })
+                            md_skipped_any = True
+                        sample["qa"][idx]["pred"] = ""
+                        continue
+                    question = sample["qa"][idx]["question"]
+                    if idx != 0 and "pred" in sample["qa"][idx-1]:
+                        question = question.replace("##ANSWER##", sample["qa"][idx-1]["pred"])
+                    try:
+                        output = model.inference(src_video_path, question, question_time=question_time)
+                    except Exception as e:
+                        print(f"[SKIP] md: video={vid}, qa_idx={idx}, question_time={question_time}, error={e}")
+                        if not md_skipped_any:
+                            skipped_samples.append({
+                                "benchmark": "md", "video": vid,
+                                "video_duration": model.video_duration,
+                                "question_time": question_time,
+                                "reason": f"inference error: {e}",
+                                "sample": sample,
+                            })
+                            md_skipped_any = True
+                        sample["qa"][idx]["pred"] = ""
+                        continue
+                    sample["qa"][idx]["pred"] = output
+            else:
+                name, ext = os.path.splitext(src_video_path)
+                ffmpeg_video_path = os.path.join('cache', name + f'_{model.frame_fps}fps_{model.frame_resolution}' + ext)
+                save_history_path = src_video_path.replace('.mp4', '.json')
+                if not os.path.exists(ffmpeg_video_path):
+                    os.makedirs(os.path.dirname(ffmpeg_video_path), exist_ok=True)
+                    ffmpeg_once(src_video_path, ffmpeg_video_path, fps=model.frame_fps, resolution=model.frame_resolution)
+                    logger.warning(f'{src_video_path} -> {ffmpeg_video_path}, {model.frame_fps} FPS, {model.frame_resolution} Resolution')
+                model.load_video(ffmpeg_video_path)
             
-            # liveinfer.input_query_stream('Please narrate the video in real time.', video_time=0.0)
-            output = ""
-            history = {'video_path': src_video_path, 'frame_fps': model.frame_fps, 'conversation': []}
-            duration =  model.video_duration
-            num_frames = int(duration * model.frame_fps)
-            query_idx = 0
-            answer_idx = 0
-            for i in range(num_frames):
-                if query_idx < len(sample["qa"]):
-                    qa = sample["qa"][query_idx]
-                    s, e = map(float, qa["timestamp"].split("--"))
-                    if (s+e)/2 * model.frame_fps <= i:
-                        question = qa["question"]
-                        if query_idx != 0 and "pred" in sample["qa"][answer_idx]:
-                            question = question.replace("##ANSWER##", sample["qa"][answer_idx]["pred"])
-                        model.input_query_stream(question)
-                        query_idx += 1
-                    
-                model.input_video_stream(i / model.frame_fps)
-                query, response, _ = model()
-                if query:
-                    history['conversation'].append({'role': 'user', 'content': query, 'time': model.video_time})
-                if response:
-                    history['conversation'].append({'role': 'assistant', 'content': response, 'time': model.video_time})
-                    output = response
-                    if answer_idx < query_idx:
-                        sample["qa"][answer_idx]["pred"] = output
-                        answer_idx += 1
-                if answer_idx >= len(sample["qa"]): break
-            
+                output = ""
+                history = {'video_path': src_video_path, 'frame_fps': model.frame_fps, 'conversation': []}
+                duration =  model.video_duration
+                num_frames = int(duration * model.frame_fps)
+                query_idx = 0
+                answer_idx = 0
+                for i in range(num_frames):
+                    if query_idx < len(sample["qa"]):
+                        qa = sample["qa"][query_idx]
+                        s, e = map(float, qa["timestamp"].split("--"))
+                        if (s+e)/2 * model.frame_fps <= i:
+                            question = qa["question"]
+                            if query_idx != 0 and "pred" in sample["qa"][answer_idx]:
+                                question = question.replace("##ANSWER##", sample["qa"][answer_idx]["pred"])
+                            model.input_query_stream(question)
+                            query_idx += 1
+                        
+                    model.input_video_stream(i / model.frame_fps)
+                    query, response, _ = model()
+                    if query:
+                        history['conversation'].append({'role': 'user', 'content': query, 'time': model.video_time})
+                    if response:
+                        history['conversation'].append({'role': 'assistant', 'content': response, 'time': model.video_time})
+                        output = response
+                        if answer_idx < query_idx:
+                            sample["qa"][answer_idx]["pred"] = output
+                            answer_idx += 1
+                    if answer_idx >= len(sample["qa"]): break
+                model.reset()
             pred_file.write(json.dumps(sample)+"\n")
-            model.reset()
+
             # model.frame_fps = 2
         
         # dynamic state grounding
@@ -213,51 +281,87 @@ def online_inference(
             vid = sample["video"]
             video_path = os.path.join(video_dir, "videos", vid)
             src_video_path = video_path
-            name, ext = os.path.splitext(src_video_path)
-            ffmpeg_video_path = os.path.join('cache', name + f'_{model.frame_fps}fps_{model.frame_resolution}' + ext)
-            save_history_path = src_video_path.replace('.mp4', '.json')
-            if not os.path.exists(ffmpeg_video_path):
-                os.makedirs(os.path.dirname(ffmpeg_video_path), exist_ok=True)
-                ffmpeg_once(src_video_path, ffmpeg_video_path, fps=model.frame_fps, resolution=model.frame_resolution)
-                logger.warning(f'{src_video_path} -> {ffmpeg_video_path}, {model.frame_fps} FPS, {model.frame_resolution} Resolution')
-            model.load_video(ffmpeg_video_path)
-            # model.load_video(src_video_path)
-            
-            # liveinfer.input_query_stream('Please narrate the video in real time.', video_time=0.0)
-            output = ""
-            history = {'video_path': src_video_path, 'frame_fps': model.frame_fps, 'conversation': []}
-            duration =  model.video_duration
-            num_frames = int(duration * model.frame_fps)
-            # if num_frames > 1000: # collect OOM case
-            #     for qa in sample["qa"]:
-            #         qa["pred"] = ""
-            #     pred_file.write(json.dumps(sample)+"\n")
-            #     model.reset()
-            #     continue
-            query_idx = 0
-            answer_idx = 0
-            for i in range(num_frames):
-                if query_idx < len(sample["qa"]):
-                    qa = sample["qa"][query_idx]
-                    s, e = map(float, qa["timestamp"].split("--"))
-                    if (s+e)/2 * model.frame_fps <= i:
-                        question = qa["question"]
-                        model.input_query_stream(question)
-                        query_idx += 1
-                    
-                model.input_video_stream(i / model.frame_fps)
-                if query:
-                    history['conversation'].append({'role': 'user', 'content': query, 'time': model.video_time})
-                if response:
-                    history['conversation'].append({'role': 'assistant', 'content': response, 'time': model.video_time})
-                    output = response
-                    if answer_idx < query_idx:
-                        sample["qa"][answer_idx]["pred"] = output
-                        answer_idx += 1
-                if answer_idx >= len(sample["qa"]): break
+
+            if isinstance(model, EvalQWen3VL_online):
+                model.load_video(src_video_path)
+                sg_skipped_any = False
+                for idx in range(len(sample["qa"])):
+                    s, e = map(float, sample["qa"][idx]["timestamp"].split("--"))
+                    question_time = math.ceil((s+e)/2 * model.frame_fps)
+                    if question_time > model.video_duration:
+                        print(f"[SKIP] sg: video={vid}, qa_idx={idx}, question_time={question_time} > video_duration={model.video_duration}")
+                        if not sg_skipped_any:
+                            skipped_samples.append({
+                                "benchmark": "sg", "video": vid,
+                                "video_duration": model.video_duration,
+                                "reason": "question_time exceeds video duration",
+                                "sample": sample,
+                            })
+                            sg_skipped_any = True
+                        sample["qa"][idx]["pred"] = ""
+                        continue
+                    question = sample["qa"][idx]["question"]
+                    try:
+                        output = model.inference(src_video_path, question, question_time=question_time)
+                    except Exception as e:
+                        print(f"[SKIP] sg: video={vid}, qa_idx={idx}, question_time={question_time}, error={e}")
+                        if not sg_skipped_any:
+                            skipped_samples.append({
+                                "benchmark": "sg", "video": vid,
+                                "video_duration": model.video_duration,
+                                "question_time": question_time,
+                                "reason": f"inference error: {e}",
+                                "sample": sample,
+                            })
+                            sg_skipped_any = True
+                        sample["qa"][idx]["pred"] = ""
+                        continue
+                    sample["qa"][idx]["pred"] = output
+            else:
+                name, ext = os.path.splitext(src_video_path)
+                ffmpeg_video_path = os.path.join('cache', name + f'_{model.frame_fps}fps_{model.frame_resolution}' + ext)
+                save_history_path = src_video_path.replace('.mp4', '.json')
+                if not os.path.exists(ffmpeg_video_path):
+                    os.makedirs(os.path.dirname(ffmpeg_video_path), exist_ok=True)
+                    ffmpeg_once(src_video_path, ffmpeg_video_path, fps=model.frame_fps, resolution=model.frame_resolution)
+                    logger.warning(f'{src_video_path} -> {ffmpeg_video_path}, {model.frame_fps} FPS, {model.frame_resolution} Resolution')
+                model.load_video(ffmpeg_video_path)
+                
+                output = ""
+                history = {'video_path': src_video_path, 'frame_fps': model.frame_fps, 'conversation': []}
+                duration =  model.video_duration
+                num_frames = int(duration * model.frame_fps)
+                # if num_frames > 1000: # collect OOM case
+                #     for qa in sample["qa"]:
+                #         qa["pred"] = ""
+                #     pred_file.write(json.dumps(sample)+"\n")
+                #     model.reset()
+                #     continue
+                query_idx = 0
+                answer_idx = 0
+                for i in range(num_frames):
+                    if query_idx < len(sample["qa"]):
+                        qa = sample["qa"][query_idx]
+                        s, e = map(float, qa["timestamp"].split("--"))
+                        if (s+e)/2 * model.frame_fps <= i:
+                            question = qa["question"]
+                            model.input_query_stream(question)
+                            query_idx += 1
+                        
+                    model.input_video_stream(i / model.frame_fps)
+                    if query:
+                        history['conversation'].append({'role': 'user', 'content': query, 'time': model.video_time})
+                    if response:
+                        history['conversation'].append({'role': 'assistant', 'content': response, 'time': model.video_time})
+                        output = response
+                        if answer_idx < query_idx:
+                            sample["qa"][answer_idx]["pred"] = output
+                            answer_idx += 1
+                    if answer_idx >= len(sample["qa"]): break
+                model.reset()
             
             pred_file.write(json.dumps(sample)+"\n")
-            model.reset()
+            
             # model.frame_fps = 2
         
         # proactive alerting
@@ -265,60 +369,77 @@ def online_inference(
             vid = sample["video"]
             video_path = os.path.join(video_dir, "videos", vid)
             src_video_path = video_path
-            name, ext = os.path.splitext(src_video_path)
-            ffmpeg_video_path = os.path.join('cache', name + f'_{model.frame_fps}fps_{model.frame_resolution}' + ext)
-            save_history_path = src_video_path.replace('.mp4', '.json')
-            if not os.path.exists(ffmpeg_video_path):
-                os.makedirs(os.path.dirname(ffmpeg_video_path), exist_ok=True)
-                ffmpeg_once(src_video_path, ffmpeg_video_path, fps=model.frame_fps, resolution=model.frame_resolution)
-                logger.warning(f'{src_video_path} -> {ffmpeg_video_path}, {model.frame_fps} FPS, {model.frame_resolution} Resolution')
-            model.load_video(ffmpeg_video_path)
-            # model.load_video(src_video_path)
+            question = sample["question"]
+            start, end = sample["answer"]
             
-            # liveinfer.input_query_stream('Please narrate the video in real time.', video_time=0.0)
-            query = sample["question"]
-            sample["pred"] = []
-            model.input_query_stream(query)
-            history = {'video_path': src_video_path, 'frame_fps': model.frame_fps, 'conversation': []}
-            duration =  model.video_duration
-            num_frames = int(duration * model.frame_fps)
-            
-            # print("Before "*20)
-            # free, total = torch.cuda.mem_get_info(model.device)
-            # mem_used_mb = (total - free) / 1024 ** 2
-            # print(mem_used_mb)
-            # print("Before "*20)
-            
-            for i in range(num_frames):
-                model.input_video_stream(i / model.frame_fps)
-                oom = False
-                try:
-                    query, response, response_time = model()
-                except torch.cuda.OutOfMemoryError as e:
-                    print(f"OOM at {vid}")
-                    oom = True
-                if oom:
-                    # sample["pred"] = 0
-                    # sample["pred"] = [0]
-                    # Clear the cache to free up memory
-                    model.reset()
-                    torch.cuda.empty_cache()
-                    break
-                    
-                if query:
-                    history['conversation'].append({'role': 'user', 'content': query, 'time': model.video_time})
-                if response:
-                    history['conversation'].append({'role': 'assistant', 'content': response, 'time': model.video_time})
-                    if int(response_time) != 0:
-                        sample["pred"].append(response_time)
-                        # break
+
+            if isinstance(model, EvalQWen3VL_online):
+                model.load_video(src_video_path)
+                end = min(end, int(model.video_duration))
+
+                for i in range(1, end+1):
+                    output = model.inference_PA(src_video_path, question, question_time=i)
+                    if output != '':
+                        sample["pred"] = [i]
+                        break
+
+            else:
+                name, ext = os.path.splitext(src_video_path)
+                ffmpeg_video_path = os.path.join('cache', name + f'_{model.frame_fps}fps_{model.frame_resolution}' + ext)
+                save_history_path = src_video_path.replace('.mp4', '.json')
+                if not os.path.exists(ffmpeg_video_path):
+                    os.makedirs(os.path.dirname(ffmpeg_video_path), exist_ok=True)
+                    ffmpeg_once(src_video_path, ffmpeg_video_path, fps=model.frame_fps, resolution=model.frame_resolution)
+                    logger.warning(f'{src_video_path} -> {ffmpeg_video_path}, {model.frame_fps} FPS, {model.frame_resolution} Resolution')
+                model.load_video(ffmpeg_video_path)
+                # model.load_video(src_video_path)
+                
+                # liveinfer.input_query_stream('Please narrate the video in real time.', video_time=0.0)
+                query = sample["question"]
+                sample["pred"] = []
+                model.input_query_stream(query)
+                history = {'video_path': src_video_path, 'frame_fps': model.frame_fps, 'conversation': []}
+                duration =  model.video_duration
+                num_frames = int(duration * model.frame_fps)
+                
+                # print("Before "*20)
+                # free, total = torch.cuda.mem_get_info(model.device)
+                # mem_used_mb = (total - free) / 1024 ** 2
+                # print(mem_used_mb)
+                # print("Before "*20)
+                
+                for i in range(num_frames):
+                    model.input_video_stream(i / model.frame_fps)
+                    oom = False
+                    try:
+                        query, response, response_time = model()
+                    except torch.cuda.OutOfMemoryError as e:
+                        print(f"OOM at {vid}")
+                        oom = True
+                    if oom:
+                        # sample["pred"] = 0
+                        # sample["pred"] = [0]
+                        # Clear the cache to free up memory
+                        model.reset()
+                        torch.cuda.empty_cache()
+                        break
+                        
+                    if query:
+                        history['conversation'].append({'role': 'user', 'content': query, 'time': model.video_time})
+                    if response:
+                        history['conversation'].append({'role': 'assistant', 'content': response, 'time': model.video_time})
+                        if int(response_time) != 0:
+                            sample["pred"].append(response_time)
+                            # break
+                model.reset()
+                torch.cuda.empty_cache()
+
             if "pred" not in sample:
                 # sample["pred"] = 0
                 sample["pred"] = [0]
             pred_file.write(json.dumps(sample)+"\n")
-            model.reset()
-            torch.cuda.empty_cache()
-            # model.model.past_key_values = None # clear kvcache in model
+
+                # model.model.past_key_values = None # clear kvcache in model
         
         # proactive turntaking
         elif benchmark_name == "pt":
@@ -365,6 +486,11 @@ def online_inference(
             raise TypeError(f"INVALID benchmark_name: {benchmark_name}, please select from [plan, speaker, dependency, transition]")
 
     pred_file.close()
+
+    if skipped_samples:
+        with open(debug_file, "w") as f:
+            json.dump(skipped_samples, f, ensure_ascii=False, indent=2)
+        print(f"[DEBUG] {len(skipped_samples)} skipped sample(s) written to {debug_file}")
     
 
 def ffmpeg_once(src_path: str, dst_path: str, *, fps: int = None, resolution: int = None, pad: str = '#000000', mode='bicubic'):

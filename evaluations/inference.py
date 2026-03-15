@@ -12,10 +12,10 @@ from tqdm import tqdm
 
 sys.path.append(os.getcwd())
 
-configs = json.load(open("./config.json"))
+# configs = json.load(open("./config.json"))
 
-DATA_DIR = configs['DATA_DIR']
-CKPT_DIR = configs['CKPT_DIR']
+# DATA_DIR = configs['DATA_DIR']
+# CKPT_DIR = configs['CKPT_DIR']
 
 
 def load_model(TESTING_MODEL, device):
@@ -134,6 +134,10 @@ def load_model(TESTING_MODEL, device):
         from minicpmo_modeling import MiniCPMO
         ckpt_path = f"{CKPT_DIR}/MiniCPM-o-2_6"
         model = MiniCPMO({"model_path": ckpt_path, "device": 0})
+    elif TESTING_MODEL == "qwen3vl-8b-online":
+        from QWen3VL_online import EvalQWen3VL_online
+        ckpt_path = f"Qwen/Qwen3-VL-8B-Instruct"
+        model = EvalQWen3VL_online({"model_path": ckpt_path, "device": 0})
         
     return model
 
@@ -143,21 +147,21 @@ def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--model_name", type=str,
-                    default="", 
+                    default="qwen3vl-8b-online", 
                     choices=["VideoChatGPT", "VideoChat2", "VideoLLaVA", "LLaMA-VID","MiniGPT4-Video", "PLLaVA", "LLaVA-NeXT-Video", "ShareGPT4Video",
                                  "Gemini-1.5-pro", "GPT4O",
                                  "LongVA", "LongVALlama", "LongVILA", "LongLLaVA", "VideoLLaMB", "M4", "VideoXL",
                                  "LLaMA-VID-13B", "PLLaVA-13B", 
                                  "PLLaVA-34B", "LLaVA-NeXT-Video-34B",
                                  "VideoOnline", "VideoLLaMBOnline", "M4Online", "InternLMXCO", "MiniCPM-o",
-                                 "VideoLLaMA2", "M4-Audio", "M4-AudioOnline"], required=True)
+                                 "VideoLLaMA2", "M4-Audio", "M4-AudioOnline", "qwen3vl-8b-online"])
     parser.add_argument("--benchmark_name", type=str, # general task
-                        default="", 
-                        choices=["ap", "md", "sg", "si", "pa", "pt"], required=True)
+                        default="pa", 
+                        choices=["ap", "md", "sg", "si", "pa", "pt"])
     
-    parser.add_argument('--cache_dir', help='', required=True)
-    parser.add_argument('--video_dir', help='Directory containing video files.')
-    parser.add_argument('--questions_file', help='Path to the ground truth file containing question.', required=True)
+    parser.add_argument('--cache_dir', help='')
+    parser.add_argument('--video_dir', default="/scratch/dyvm6xra/dyvm6xrauser36/stream_benchs_datasets/OmniMMI/", help='Directory containing video files.')
+    parser.add_argument('--questions_file', default="/scratch/dyvm6xra/dyvm6xrauser36/stream_benchs_datasets/OmniMMI/proactive_alerting.json", help='Path to the ground truth file containing question.')
     parser.add_argument("--num_chunks", type=int, default=1)
     parser.add_argument("--chunk_idx", type=int, default=0)
     parser.add_argument("--output_dir", type=str, default="results")

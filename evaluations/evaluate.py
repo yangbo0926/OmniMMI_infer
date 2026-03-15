@@ -15,8 +15,8 @@ from openai import AzureOpenAI, OpenAI
 from os import getenv
 from dotenv import load_dotenv
 load_dotenv()
-API_BASE = getenv("API_BASE")
-API_KEY = getenv("API_KEY")
+API_BASE = "https://yunwu.ai/v1"
+API_KEY = "sk-heY2kKgKiTZXHzm87FhRsbwTfyge6eoPjlFQnM5cmX4uH1YI"
 
 REGIONS = {
         "gpt-35-turbo-0125": ["canadaeast", "northcentralus", "southcentralus"], # 0.5 1.5
@@ -30,7 +30,7 @@ REGIONS = {
 def parse_args():
     parser = argparse.ArgumentParser(description="question-answer-generation-using-gpt-3")
     parser.add_argument("--model_name", type=str,
-                        default="", 
+                        default="qwen3vl-8b-online", 
                         choices=["VideoChatGPT", "VideoChat2", "VideoLLaVA", "LLaMA-VID","MiniGPT4-Video", "PLLaVA", "LLaVA-NeXT-Video", "ShareGPT4Video",
                                  "Gemini-1.5-pro", "GPT4O",
                                  "LongVA", "LongVILA", "LongLLaVA", "VideoLLaMB", "M4", "VideoXL",
@@ -38,12 +38,12 @@ def parse_args():
                                  "PLLaVA-34B", "LLaVA-NeXT-Video-34B",
                                  "VideoOnline", "VideoLLaMBOnline", "M4Online",
                                  "VideoLLaMA2", "vita", "miniomni2", "InternLMXCO", "MiniCPM-o",
-                                 "M4-Audio", "M4-AudioOnline"], required=True)
+                                 "M4-Audio", "M4-AudioOnline", "qwen3vl-8b-online"])
     parser.add_argument("--benchmark_name", type=str,
-                        default="", 
+                        default="ap", 
                         choices=["ap", "md", "sg", "si", "pa", "pt"])
-    parser.add_argument("--pred_path", default=r'', help="The path to file containing prediction.")
-    parser.add_argument("--output_dir", default=r'', help="The path to save annotation json files.")
+    parser.add_argument("--pred_path", default=r'/home/dyvm6xra/dyvm6xrauser36/Projects/OmniMMI/results/ap_qwen3vl-8b-online.jsonl', help="The path to file containing prediction.")
+    parser.add_argument("--output_dir", default=r'/home/dyvm6xra/dyvm6xrauser36/Projects/OmniMMI/results', help="The path to save annotation json files.")
     parser.add_argument("--num_tasks", default=1, type=int, help="Number of splits.")
     args = parser.parse_args()
     return args
@@ -56,7 +56,7 @@ def openai_api_1(model, messages):
     if api_base:
         client = OpenAI(
             api_key=api_key,
-            api_base=api_base
+            base_url=api_base
         )
     else:
         client = OpenAI(

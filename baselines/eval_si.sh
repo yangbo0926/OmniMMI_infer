@@ -12,8 +12,8 @@
 
 benchmark_name="si"
 cache_dir="./cache_dir"
-input_dir="../omnimmi"
-video_dir="${input_dir}/videos"
+input_dir="/scratch/dyvm6xra/dyvm6xrauser36/stream_benchs_datasets/OmniMMI"
+video_dir="${input_dir}"
 questions_file="${input_dir}/general/speaker.json"
 output_dir="../results"
 num_tasks=8
@@ -23,8 +23,7 @@ IFS=',' read -ra GPULIST <<< "$gpu_list"
 
 CHUNKS=${#GPULIST[@]}
 
-
-model_names=("MiniGPT4-Video" "VideoChatGPT" "VideoLLaVA" "VideoChat2" "LLaMA-VID" "PLLaVA" "LLaVA-NeXT-Video" "ShareGPT4Video" "LongVA" "PLLaVA-13B" "PLLaVA-34B" "LLaVA-NeXT-Video-34B")
+model_names=("qwen3vl-8b-online")
 
 for i in "${!model_names[@]}"; do
     model_name="${model_names[$i]}"

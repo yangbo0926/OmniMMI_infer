@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Define the file path
-FILE="checkpoints/YOUR_CHECKPOINT"
+FILE="/home/dyvm6xra/dyvm6xrauser36/Projects/streaming_video_understanding/qwen3vl-8b_20260314_01"
 
 # Loop indefinitely
 while true; do
@@ -10,12 +10,12 @@ while true; do
         echo "Checkpoint exists. Running the command..."
         # Replace the following line with the command you want to run
         # sleep 30
-        sbatch run_ap.sh
-        sbatch run_md.sh
-        sbatch run_sg.sh
-        sbatch run_si.sh
-        sbatch run_pa.sh
-        sbatch run_pt.sh
+        bash run_ap.sh
+        bash run_md.sh
+        bash run_sg.sh
+        bash run_si.sh
+        bash run_pa.sh
+        # bash run_pt.sh
         
         # Optionally break the loop if you only want to run the command once
         break

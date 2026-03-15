@@ -6,5 +6,5 @@ bash eval_si.sh
 bash eval_sg.sh
 # # rm -r ../results/dependency/InterSuitAV
 bash eval_md.sh
-bash eval_pt.sh
+# bash eval_pt.sh
 bash eval_pa.sh
